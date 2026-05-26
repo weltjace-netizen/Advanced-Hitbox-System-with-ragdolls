@@ -1,0 +1,95 @@
+local Players = game:GetService("Players")
+local ServerScriptService = game:GetService("ServerScriptService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local ProfileManager = require(ServerScriptService.Services.ProfileManager)
+local StunManager = require(ReplicatedStorage.StunManager)
+
+local Ragdoll = require(ServerScriptService.Main.Ragdoll)
+local KnockBack = require(ServerScriptService.Modules.KnockBack)
+
+local CASH_PER_KILL = 25
+
+local module = {}
+
+function module.CreateHitbox(AttackerCharacter, HitboxSize, Damage, Blockable, IsFinisher, ComboCount)
+	local player = Players:GetPlayerFromCharacter(AttackerCharacter)
+	local Profile = player and ProfileManager.Profiles[player]
+	local AttackerRoot = AttackerCharacter:FindFirstChild("HumanoidRootPart")
+	if not AttackerRoot then return end
+
+	local HitboxCFrame = AttackerRoot.CFrame * CFrame.new(0, 0, -4)
+
+	local Hitbox = Instance.new("Part")
+	Hitbox.Transparency = 1
+	Hitbox.BrickColor = BrickColor.Red()
+	Hitbox.CanCollide = false
+	Hitbox.Anchored = true
+	Hitbox.Size = HitboxSize
+	Hitbox.CFrame = HitboxCFrame
+	Hitbox.Parent = workspace
+
+	local overlapParams = OverlapParams.new()
+	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+	overlapParams.FilterDescendantsInstances = { AttackerCharacter, Hitbox }
+
+	local PartsInHitbox = workspace:GetPartBoundsInBox(HitboxCFrame, HitboxSize, overlapParams)
+	local Debounces = {}
+
+	for _, v in PartsInHitbox do
+		local Humanoid = v.Parent:FindFirstChild("Humanoid") or v.Parent.Parent:FindFirstChild("Humanoid")
+		if Humanoid and Humanoid.Parent ~= AttackerCharacter and not Debounces[Humanoid] then
+			Debounces[Humanoid] = true
+			local VictimCharacter = Humanoid.Parent
+
+			local function onKill()
+				if Profile then
+					Profile.Data.leaderstats.Kills += 1
+					Profile.Data.leaderstats.Cash += CASH_PER_KILL
+				end
+			end
+
+			local function applyHit()
+				local healthBefore = Humanoid.Health
+				if healthBefore <= 0 then return end
+
+				local willKill = healthBefore <= Damage
+
+				if IsFinisher then
+					Ragdoll.start(VictimCharacter, true)
+					KnockBack.Apply(VictimCharacter, AttackerCharacter, true, ComboCount)
+					task.delay(1.5, function()
+						if VictimCharacter.Parent then
+							Ragdoll.Stop(VictimCharacter)
+						end
+					end)
+				else
+					KnockBack.Apply(VictimCharacter, AttackerCharacter, false, ComboCount)
+					if not willKill then
+						local stunTime = Blockable and 0.2 or 0.5
+						StunManager.StunPlayer(VictimCharacter, stunTime)
+					end
+				end
+
+				Humanoid.Health = math.max(0, healthBefore - Damage)
+				if willKill then
+					onKill()
+				end
+			end
+
+			if Blockable then
+				if not VictimCharacter:FindFirstChild("Blocking") then
+					applyHit()
+				end
+			else
+				applyHit()
+			end
+		end
+	end
+
+	task.delay(0.3, function()
+		Hitbox:Destroy()
+	end)
+end
+
+return module
